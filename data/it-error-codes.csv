@@ -1,0 +1,7 @@
+code,system,description,fix
+E101,VPN,Certificate expired,Re-enrol the device in the self-service portal to receive a new certificate
+E102,VPN,Too many concurrent sessions,Sign out of other devices; the limit is 3 sessions per user
+E205,Email,Mailbox quota exceeded,Archive messages older than 1 year or request a quota increase from IT
+E310,Printer,Badge not recognised,Re-register your badge at any printer using your employee ID
+E404,Intranet,Page not found,Check the link; old intranet links moved to the new wiki in March
+E550,Payroll,Bank details rejected,Submit the bank change form with a cancelled cheque to HR

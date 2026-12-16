@@ -1,0 +1,9 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+uploads/
+*.db
+node_modules/
+.next/
+backups/

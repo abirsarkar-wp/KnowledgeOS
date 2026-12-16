@@ -1,0 +1,4 @@
+# Optional cross-encoder reranker (CPU torch is a ~1 GB download). Enable with WITH_RERANK=1 and RERANK_MODEL.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+sentence-transformers>=3

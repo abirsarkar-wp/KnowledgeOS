@@ -1,0 +1,59 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: kos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kos}
+      POSTGRES_DB: kos
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kos"]
+      interval: 5s
+      retries: 10
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.1
+    volumes: [qdrant_data:/qdrant/storage]
+    ports: ["127.0.0.1:6333:6333"]  # dashboard at /dashboard; localhost only
+
+  backend:
+    build:
+      context: ./backend
+      args: {WITH_RERANK: "${WITH_RERANK:-0}"}
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://kos:${POSTGRES_PASSWORD:-kos}@postgres:5432/kos
+      QDRANT_URL: http://qdrant:6333
+      UPLOAD_DIR: /data/uploads
+      EVAL_DIR: /evaluation
+      DEMO_DIR: /demo
+    volumes:
+      - uploads:/data/uploads
+      - ./evaluation:/evaluation:ro
+      - ./data:/demo:ro
+      - model_cache:/home/kos/.cache  # reranker model download, if enabled
+    extra_hosts: ["host.docker.internal:host-gateway"]  # reach Ollama on the host (Linux too)
+    depends_on:
+      postgres: {condition: service_healthy}
+      qdrant: {condition: service_started}
+    ports: ["127.0.0.1:8000:8000"]
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend: {condition: service_healthy}
+    ports: ["127.0.0.1:3000:3000"]
+
+  # Optional: run Ollama in Docker instead of on the host.
+  #   docker compose --profile ollama up -d   and set OLLAMA_BASE_URL=http://ollama:11434 in .env
+  ollama:
+    image: ollama/ollama
+    profiles: [ollama]
+    volumes: [ollama_models:/root/.ollama]
+
+volumes:
+  pgdata:
+  qdrant_data:
+  uploads:
+  model_cache:
+  ollama_models:
