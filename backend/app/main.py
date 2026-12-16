@@ -269,7 +269,7 @@ async def upload(ws_id: str, file: UploadFile, bg: BackgroundTasks, user: str = 
         with SessionLocal.begin() as db:
             dup = db.execute(select(Document, DocumentVersion).join(DocumentVersion, DocumentVersion.document_id == Document.id)
                              .where(Document.workspace_id == ws_id, Document.status != "archived", DocumentVersion.sha256 == digest)
-                             .order_by(DocumentVersion.version_no.desc())).first()
+                             .order_by((Document.filename == name).desc(), DocumentVersion.version_no.desc())).first()
             newest = dup and db.scalar(select(func.max(DocumentVersion.version_no)).where(DocumentVersion.document_id == dup[0].id))
             if dup and dup[1].version_no == newest:  # idempotent: same bytes as the newest version -> that version
                 d, v = dup
@@ -474,7 +474,7 @@ def query(ws_id: str, body: QueryIn, request: Request, user: str = Depends(curre
             raise HTTPException(400, f"INVALID_REQUEST: {e}")
         except rag.PipelineError as e:
             log.warning("retrieval failed: %s", e)
-            raise HTTPException(503, "RETRIEVAL_UNAVAILABLE: a local model or the vector store is unavailable; is Ollama running?")
+            raise HTTPException(503, f"RETRIEVAL_UNAVAILABLE: a local model or the vector store failed: {e}")
 
         db.add(Message(conversation_id=conv.id, role="user", content=body.question, request_id=rid))
         msg = Message(conversation_id=conv.id, role="assistant", content=out["answer"], request_id=rid, status=out["status"], citations=out["citations"])

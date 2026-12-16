@@ -586,3 +586,17 @@ def test_eval_run_failing_outside_a_case_is_marked_failed(api, monkeypatch):
     r = api.post("/api/v1/evaluations/runs", json={"workspace_id": ws, "dataset": "one.jsonl", "modes": ["dense"]}, headers=H(api, "alice"))
     run = api.get(f"/api/v1/evaluations/runs/{r.json()['id']}", headers=H(api, "alice")).json()
     assert run["status"] == "failed" and "ZeroDivisionError" in run["error"] and run["finished_at"]
+
+
+def test_ollama_reason_reaches_the_user_and_the_log(api, monkeypatch, caplog):
+    import httpx
+    ws = new_ws(api, "alice")
+    upload(api, "alice", ws, "leave.txt", b"Full-time employees receive 20 days of paid annual leave.")
+    resp = httpx.Response(500, request=httpx.Request("POST", "http://ollama/api/chat"),
+                          json={"error": "model requires more system memory (8.5 GiB) than is available (6.1 GiB)"})
+    monkeypatch.setattr(fake, "chat_json", lambda s, u: resp.raise_for_status(), raising=False)
+    with caplog.at_level("WARNING"):
+        r = ask(api, "alice", ws, "How many days of paid annual leave do employees receive?", mode="hybrid")
+    assert r.status_code == 503 and "more system memory" in r.json()["error"]["message"]
+    assert any("more system memory" in m for m in caplog.messages)
+    assert main.rag._why(httpx.ReadTimeout("slow")) == "Ollama took too long to answer"

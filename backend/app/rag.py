@@ -20,6 +20,20 @@ class PipelineError(RuntimeError):
     pass
 
 
+def _why(e: Exception) -> str:
+    """A reason a person can act on, e.g. Ollama's own "model requires more system memory"."""
+    if isinstance(e, httpx.HTTPStatusError):
+        try:
+            return "Ollama said: " + str(e.response.json().get("error") or e.response.text)[:300]
+        except ValueError:
+            return "Ollama said: " + e.response.text[:300]
+    if isinstance(e, httpx.TimeoutException):
+        return "Ollama took too long to answer"
+    if isinstance(e, httpx.TransportError):
+        return "cannot reach Ollama; is it running?"
+    return type(e).__name__
+
+
 def active_versions(db, workspace_id: str) -> list[str]:
     return list(db.scalars(select(Document.active_version_id).where(
         Document.workspace_id == workspace_id, Document.status == "ready", Document.active_version_id.is_not(None))))
@@ -39,7 +53,7 @@ def run(db, workspace_id: str, question: str, retrieval_query: str, mode: str, t
         t1 = time.perf_counter()
         hits, trace = retrieval.search(qvec, retrieval_query, workspace_id, versions, top_k, mode, rerank)
     except Exception as e:
-        raise PipelineError(type(e).__name__) from e
+        raise PipelineError(_why(e)) from e
     t2 = time.perf_counter()
 
     best_dense = max((s for _, s in trace["dense"]), default=0.0)
@@ -52,8 +66,8 @@ def run(db, workspace_id: str, question: str, retrieval_query: str, mode: str, t
     if generate:
         try:
             result = generation.answer(question, hits, get_provider().chat_json, best_dense, settings.min_score)
-        except httpx.HTTPError as e:  # chat model missing or Ollama down
-            raise PipelineError(type(e).__name__) from e
+        except httpx.HTTPError as e:  # chat model missing, out of memory, or Ollama down
+            raise PipelineError(_why(e)) from e
     else:
         result = {"status": "skipped", "answer": "", "citations": [], "flags": []}
     t3 = time.perf_counter()

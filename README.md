@@ -57,7 +57,7 @@ docker compose up --build -d
 docker compose exec backend python -m app.seed
 ```
 
-**On Windows** you can do steps 1, 3 and 4 by double-clicking `start.bat` (after creating `.env` in step 2). It checks Docker and Ollama, downloads the models, starts everything, loads the demo data and logs to `run.log`.
+**On Windows** you can do all four steps by double-clicking `start.bat`: on the first run it creates `.env` from `.env.example` with a random `SECRET_KEY`. It checks Docker and Ollama, downloads the models, starts everything, loads the demo data and logs to `run.log`.
 
 Open **http://localhost:3000** and sign in as `demo@knowledgeos.local` / `demo-password`.
 API docs: http://localhost:8000/docs · Qdrant dashboard: http://localhost:6333/dashboard

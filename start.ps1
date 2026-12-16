@@ -10,6 +10,17 @@ function EnvValue($name, $default) {
 }
 
 try {
+  if (-not (Test-Path .env)) { Copy-Item .env.example .env; Write-Host "Created .env from .env.example" }
+  if (-not (EnvValue "SECRET_KEY" "")) {  # no Python needed: a 32-byte key from the OS random generator
+    $bytes = New-Object byte[] 32
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $key = -join ($bytes | ForEach-Object { $_.ToString("x2") })
+    $lines = (Get-Content .env) -replace '^SECRET_KEY=.*$', "SECRET_KEY=$key"
+    if (-not ($lines -match '^SECRET_KEY=')) { $lines += "SECRET_KEY=$key" }
+    [IO.File]::WriteAllText("$PSScriptRoot\.env", ($lines -join "`n") + "`n")  # LF, no BOM: docker compose reads it as-is
+    Write-Host "Wrote a new random SECRET_KEY into .env"
+  }
+
   Step "Checking Docker"
   if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     throw "Docker is not installed. Install Docker Desktop from https://www.docker.com/products/docker-desktop/ then run start.bat again."

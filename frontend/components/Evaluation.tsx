@@ -23,7 +23,7 @@ export default function Evaluation({ wsId }: { wsId: string }) {
   const openRun = (id: string) => api<Run>(`/api/v1/evaluations/runs/${id}`).then(setRun);
   useEffect(() => {
     if (!run || !["queued", "running"].includes(run.status)) return;
-    const t = setInterval(() => openRun(run.id).then(loadRuns), 3000);
+    const t = setInterval(() => openRun(run.id).then(loadRuns).catch((e) => setErr(e.message)), 3000);
     return () => clearInterval(t);
   }, [run?.id, run?.status]);
 
