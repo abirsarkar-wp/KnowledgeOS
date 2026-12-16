@@ -149,7 +149,7 @@ Docker keeps data in named volumes, so it survives restarts and rebuilds:
 | Your RAM | Chat model to use | Typical answer time on a laptop CPU | Quality on the demo set |
 |---|---|---|---|
 | 8 GB | `qwen2.5:3b` | about 9–12 seconds | right answer-or-refuse decision 32/32, but cites a wrong extra passage about 1 time in 6 |
-| 16 GB or more | `qwen2.5:7b` | about 23–26 seconds | 32/32 decisions, every citation correct |
+| 16 GB or more | `qwen2.5:7b` | about 20–28 seconds | 100/101 decisions right on the 101-question set, 97% of citations relevant |
 
 A GPU is not needed. With one, answers are much faster.
 
@@ -265,6 +265,7 @@ All settings live in the `.env` file in the project folder. Change a value, then
 | `EMBEDDING_MODEL` | `embeddinggemma` | The model that turns text into embeddings (768 numbers per text). | Only with care: see [Changing the embedding model](#changing-the-embedding-model). |
 | `RETRIEVAL_MODE` | `hybrid` | Default search method for questions sent through the API without a mode: `dense`, `hybrid` or `hybrid_rerank`. The web app always sends its own choice (Hybrid by default). | Rarely. |
 | `TOP_K` | `8` | How many passages are given to the model per question. | Lower is faster and gives fewer distractions; higher helps questions that need several passages. 1–50 allowed. |
+| `CONTEXT_WORDS` | `3000` | Most passage text (in words, about 4,000 tokens) sent to the model per question. Passages with identical text are sent once. | Lower it if a small model gets slow; raise it with `TOP_K` for long documents. |
 | `CANDIDATE_K` | `30` | How many candidates each search method returns before they are merged or reranked. | Rarely. |
 | `MIN_SCORE` | `0.25` | If even the best meaning-match scores below this, the app refuses without asking the model. | Tune it with the Evaluation tab (see [section 11](#how-to-tune-min_score)). |
 | `CHUNK_WORDS` | `350` | Maximum words per passage. | Smaller passages give more precise citations; larger ones keep more context. Reindex documents afterwards. |
@@ -422,6 +423,7 @@ Pick any recent question from the **Query** list (or click *Inspect retrieval* u
 - the question, its status, and any warning flags;
 - the search mode, Top K, and how long each step took (embedding, retrieval, generation) plus the request ID;
 - the models and versions that produced it (embedding model and vector size, chat model, prompt version, code version, and how many document versions were searched);
+- how long each search stage took on its own (dense, sparse, fusion, rerank), how many passages and words the model was given, and how many tokens it read and wrote;
 - one column per search stage, each a ranked list of passages with their scores.
 
 ![Inspector, hybrid search](docs/screenshots/12-inspector-hybrid.png)
@@ -461,7 +463,7 @@ Admins and evaluators see this tab. It runs a whole set of labelled questions th
 
 **Starting a run:**
 
-1. **Dataset:** a `.jsonl` file from `evaluation/datasets/` (the shipped `demo.jsonl` has 32 questions).
+1. **Dataset:** a `.jsonl` file from `evaluation/datasets/` (the shipped `demo.jsonl` has 101 questions).
 2. **Split:** `all`, `dev` or `test` (see [section 11](#dev-and-test-splits)).
 3. **Top K:** passages per question.
 4. **Modes:** tick one or more of dense, hybrid, hybrid_rerank to compare them in one run.
@@ -633,7 +635,7 @@ If the **best dense score** is below `MIN_SCORE` (0.25), the app refuses at once
 
 ### Step 7: a grounded prompt
 
-The top K passages are numbered and given to the model with clear labels:
+First the top K passages are tidied up: a passage whose text is identical to one already chosen is dropped, and passages stop being added once about `CONTEXT_WORDS` (3,000) words are reached (the best passage always fits). The model is also given an 8,192-token window, so a long prompt is never silently cut off. The remaining passages are numbered and given to the model with clear labels:
 
 ```text
 SOURCES
@@ -717,7 +719,7 @@ Changing a model, a prompt, the passage size or the score gate can make answers 
 
 ### The dataset format
 
-A dataset is a `.jsonl` file (one JSON object per line) in `evaluation/datasets/`. The shipped `demo.jsonl` has 32 cases. Example:
+A dataset is a `.jsonl` file (one JSON object per line) in `evaluation/datasets/`. The shipped `demo.jsonl` has 101 cases: 79 answerable and 22 unanswerable, 52 in the dev split and 49 in the test split, across seven categories (direct, paraphrase, exact identifier, table lookup, multi-hop, conflicting evidence, unanswerable). Every label was checked automatically against the real passages of the demo documents. Example:
 
 ```json
 {"case_id": "hr-001", "question": "How many days of paid annual leave do full-time employees get?",
@@ -801,9 +803,31 @@ curl -H "Authorization: Bearer $TOKEN" localhost:8000/api/v1/evaluations/runs/<r
 
 ## 12. Measured results
 
-Full report: [`evaluation/reports/2026-12-16-demo.md`](evaluation/reports/2026-12-16-demo.md). Setup: a Windows laptop with 16 GB RAM, CPU only, `embeddinggemma`, 350-word passages with 50 words overlap, Top K 8, the 32-case demo set (27 answerable, 5 unanswerable).
+Full report: [`evaluation/reports/2026-12-16-demo.md`](evaluation/reports/2026-12-16-demo.md). Setup: a Windows laptop with 16 GB RAM, CPU only, `embeddinggemma`, 350-word passages with 50 words overlap, Top K 8.
 
-> 32 synthetic questions are enough to catch regressions and compare settings. They are not proof of accuracy on your own documents. Measure those with your own dataset.
+### Final run: 101 questions, final code
+
+| Measure (qwen2.5:7b, hybrid) | All 101 | dev (52) | held-out test (49) |
+|---|---|---|---|
+| Right passage in the top 8 (answerable) | 1.00 | 1.00 | 1.00 |
+| Right decision: answer or refuse | **0.99** (100/101) | 0.98 | **1.00** |
+| Citation precision | 0.97 | 0.99 | 0.95 |
+| Answer contains the key fact | 0.97 | 0.94 | 1.00 |
+| Median / p95 time per answer | 20.6 s / 28.3 s | | |
+
+| Retrieval only (101 questions) | Hit@8 | MRR | nDCG@8 | Median time |
+|---|---|---|---|---|
+| Dense | 1.00 | **0.959** | **0.969** | 46 ms |
+| Hybrid | 1.00 | 0.947 | 0.961 | 50 ms |
+| Hybrid + rerank | 0.99 | 0.950 | 0.960 | 2,872 ms |
+
+On the bigger set, dense search alone ranked best overall, while on the held-out test split the reranker ranked best (MRR 0.967). With six short documents the differences are small; measure on your own. The one wrong decision: asked for the travel policy's code (there is none), the model answered with the *leave* policy's code. Asked how to fix error E310, it gave the fix for E404 from the same table. Both are listed, with every other failure, in the report.
+
+### Earlier runs: the first 32 questions
+
+The demo set started with 32 cases (27 answerable, 5 unanswerable). These runs shaped the prompt and the score gate.
+
+> A synthetic benchmark is enough to catch regressions and compare settings. It is not proof of accuracy on your own documents. Measure those with your own dataset.
 
 ### Retrieval
 
@@ -917,6 +941,8 @@ Every error has the same shape, with a machine-readable code, a human message an
 | 409 | `UPLOAD_CONFLICT` | Two uploads of the same new file at the same moment; try again |
 | 422 | `INVALID_REQUEST` | The request body does not match the expected shape |
 | 503 | `RETRIEVAL_UNAVAILABLE` | Ollama or Qdrant could not be reached; the message gives the reason |
+| 503 | `DATABASE_UNAVAILABLE` | PostgreSQL could not be reached; nothing was changed |
+| 500 | `INTERNAL_ERROR` | Anything unexpected; the request ID is in the server log |
 
 ---
 
@@ -1076,7 +1102,7 @@ The tests use stand-in models (a simple word-hash "embedding" and a scripted "ch
 DATABASE_URL=postgresql+psycopg://user@localhost:5432/db QDRANT_URL=http://localhost:6333 pytest -q
 ```
 
-The 37 tests cover, among other things: file validation and zip bombs; PDF, Word, Markdown and CSV extraction; chunking; password hashing and tokens (including forged and non-ASCII tokens); RRF and every metric; end-to-end upload → search → cited answer in every mode; workspace isolation for search, passages, files, traces, conversations and evaluations; every role; conversations and feedback; versioning, rollback by re-upload, reindex (including double clicks), archive and hard delete; prompt-injection wrapping; failed processing never becoming `ready`; restart recovery; Qdrant or Ollama being down; Ollama's own error message reaching the user; database migrations; and a full run of the shipped dataset against the shipped documents.
+The 41 tests cover, among other things: file validation and zip bombs; PDF, Word, Markdown and CSV extraction; chunking; password hashing and tokens (including forged and non-ASCII tokens); RRF and every metric; end-to-end upload → search → cited answer in every mode; workspace isolation for search, passages, files, traces, conversations and evaluations; every role; conversations and feedback; versioning, rollback by re-upload, reindex (including double clicks), archive and hard delete; prompt-injection wrapping; failed processing never becoming `ready`; restart recovery; Qdrant or Ollama being down; Ollama's own error message reaching the user; the database being down; retry backoff; context assembly; per-stage timings and token counts; database migrations; and a full run of the shipped dataset against the shipped documents.
 
 ### Continuous integration
 
@@ -1119,6 +1145,7 @@ Known limits are marked in the code with `shortcut:` comments, each saying when 
 | `main.py`, login | No limit on login attempts | You expose the app beyond your own computer |
 | `main.py`, follow-ups | Follow-ups are searched with the previous question added, not rewritten by the model | Long, wandering conversations |
 | `main.py`, lists | The screens show up to 500 documents and 200 conversations | A workspace grows past that |
+| `generation.py`, context | Identical passages are dropped, but there is no near-duplicate or per-document diversity pass | One document starts crowding out the others |
 | `ingestion.py`, chunking | Passage size is counted in words, not model tokens | You need exact token budgets |
 
 ---
@@ -1130,8 +1157,9 @@ Known limits are marked in the code with `shortcut:` comments, each saying when 
 - **CPU speed.** Expect 10–30 seconds per answer on a laptop without a GPU. Questions and evaluation runs share one model and wait for each other.
 - **Follow-ups** use the previous question for search, not a full conversation rewrite.
 - **One machine.** Built for one computer: no login rate limit, no password reset, no single sign-on. Put an authenticated tunnel in front before sharing it.
+- **Simpler than the plan in a few places:** no near-duplicate or per-document diversity pass when assembling context, no model-based rewrite of follow-up questions, no per-document visibility inside a workspace, and no malware scanning of uploads. The full requirement-by-requirement check is in [`docs/spec-checklist.md`](docs/spec-checklist.md).
 - **English-focused.** The demo, the prompt and the word search are tuned for English. Other languages may work with suitable models but are not measured.
-- **Small demo benchmark.** 32 synthetic questions; build your own dataset of 100–200 for real conclusions.
+- **Small demo benchmark.** 101 synthetic questions about 6 short documents; build a dataset about your own documents for real conclusions.
 
 ---
 
