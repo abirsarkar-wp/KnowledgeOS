@@ -1,0 +1,416 @@
+1
+00:00:00,350 --> 00:00:04,564
+This is KnowledgeOS, a private and inspectable knowledge assistant.
+
+2
+00:00:04,864 --> 00:00:08,987
+You upload your company's documents, ask questions in plain language,
+
+3
+00:00:08,987 --> 00:00:14,663
+and get answers that come only from those documents, each with a citation to the exact passage.
+
+4
+00:00:14,963 --> 00:00:19,607
+When the documents do not contain the answer, it says so, instead of guessing.
+
+5
+00:00:19,907 --> 00:00:26,223
+Everything runs on your own computer, at zero cost: no cloud services, and no A P I keys.
+
+6
+00:00:26,523 --> 00:00:30,534
+In this video we follow the ten step demo from the project plan,
+
+7
+00:00:30,534 --> 00:00:37,239
+using real answers written by the Qwen two point five, seven B model, on a sixteen gigabyte Windows laptop.
+
+8
+00:00:38,139 --> 00:00:39,463
+Here is how it is built.
+
+9
+00:00:39,763 --> 00:00:43,768
+A Next dot J S web app talks to a FastAPI backend.
+
+10
+00:00:44,068 --> 00:00:51,615
+PostgreSQL stores users, workspaces, documents with all their versions and passages, conversations and traces.
+
+11
+00:00:51,915 --> 00:00:57,244
+Qdrant stores two vectors for every passage: one for its meaning, and one for its words.
+
+12
+00:00:57,544 --> 00:01:03,070
+And Ollama runs the local models: embedding gemma for embeddings, and Qwen for the answers.
+
+13
+00:01:03,370 --> 00:01:07,724
+Every part is open source, and every port listens on the laptop only.
+
+14
+00:01:08,624 --> 00:01:12,176
+Step one: start the application and show service health.
+
+15
+00:01:12,476 --> 00:01:18,213
+On Windows, one double click on start dot bat checks Docker and Ollama, downloads the models,
+
+16
+00:01:18,213 --> 00:01:22,716
+builds and starts the containers, and loads six synthetic demo documents.
+
+17
+00:01:23,016 --> 00:01:29,390
+The health check then confirms that the A P I, PostgreSQL, Qdrant and Ollama are all reachable.
+
+18
+00:01:30,290 --> 00:01:33,483
+Step two: sign in, and open a workspace.
+
+19
+00:01:33,783 --> 00:01:40,284
+Passwords are stored as scrypt hashes, and every request carries a signed login that expires after twelve hours.
+
+20
+00:01:41,184 --> 00:01:44,807
+The demo account is the admin of a workspace called Demo.
+
+21
+00:01:45,107 --> 00:01:51,957
+A workspace is like a team folder, with its own documents, members and history. People outside it cannot see any of it.
+
+22
+00:01:52,857 --> 00:02:00,125
+The Documents tab lists every file, with its status, its newest version, and how many passages it was split into.
+
+23
+00:02:00,425 --> 00:02:06,206
+Five formats are supported: PDF, Word, Markdown, plain text and CSV.
+
+24
+00:02:07,106 --> 00:02:11,019
+Step three: upload a document, and watch it being processed.
+
+25
+00:02:11,319 --> 00:02:15,941
+Every file is checked first: its type, its size, and its actual content,
+
+26
+00:02:15,941 --> 00:02:21,141
+so a program cannot pass as a document. This one is refused with a clear message.
+
+27
+00:02:22,041 --> 00:02:25,048
+Here a new synthetic remote work policy is uploaded.
+
+28
+00:02:25,348 --> 00:02:32,221
+A background job reads the text, splits it into passages, turns each passage into vectors, and stores them.
+
+29
+00:02:32,521 --> 00:02:39,197
+The status only turns ready if every step succeeds, and the system counts the stored vectors to make sure nothing is missing.
+
+30
+00:02:40,097 --> 00:02:48,676
+Each passage keeps its section path, a stable I D, and a fingerprint of its text, so citations can point to it exactly.
+
+31
+00:02:49,576 --> 00:02:53,744
+A PDF keeps its page numbers, which later appear in citations.
+
+32
+00:02:54,644 --> 00:02:59,590
+A Word file keeps its heading structure, and its tables become rows with their column names.
+
+33
+00:03:00,490 --> 00:03:06,980
+And in a CSV file, every row keeps its column names, so a single row still makes sense on its own.
+
+34
+00:03:07,880 --> 00:03:10,527
+Step four: a simple factual question.
+
+35
+00:03:10,827 --> 00:03:14,334
+How many days of paid annual leave do full time employees get?
+
+36
+00:03:14,634 --> 00:03:20,392
+The answer, twenty days, comes with a citation to the leave policy, under its Annual Leave section.
+
+37
+00:03:21,292 --> 00:03:29,082
+Step five: clicking the citation opens the exact passage on the right, with its file, its section, and the version it came from.
+
+38
+00:03:29,982 --> 00:03:31,828
+Follow up questions work too.
+
+39
+00:03:32,128 --> 00:03:36,963
+Asked, what about contractors, the system searched with the previous question added,
+
+40
+00:03:36,963 --> 00:03:42,949
+and answered that contractors are not eligible, and that their terms are defined in their own contracts.
+
+41
+00:03:43,849 --> 00:03:50,037
+Here a question about flying business class on a seven hour flight is answered from page one of the travel policy PDF.
+
+42
+00:03:50,337 --> 00:03:57,466
+It takes two facts to answer it: flights of six hours or longer may be approved for business class, and seven is more than six.
+
+43
+00:03:58,366 --> 00:04:00,989
+Step six: a paraphrased question.
+
+44
+00:04:01,289 --> 00:04:04,331
+Can I keep customer payment details on my own phone?
+
+45
+00:04:04,631 --> 00:04:09,125
+The document never says phone. It says restricted data must never be stored on
+
+46
+00:04:09,125 --> 00:04:13,791
+personal devices. Search by meaning still finds it, and the answer is a clear no.
+
+47
+00:04:14,691 --> 00:04:17,246
+Step seven: an exact identifier.
+
+48
+00:04:17,546 --> 00:04:24,504
+Error code E 5 5 0 is a single row in a CSV table. Word based search finds exact codes like this reliably,
+
+49
+00:04:24,504 --> 00:04:27,983
+and hybrid search combines it with search by meaning.
+
+50
+00:04:28,283 --> 00:04:32,683
+The answer: submit the bank change form, with a cancelled cheque, to H R.
+
+51
+00:04:33,583 --> 00:04:37,751
+When an old and a current document disagree, the model is told to give both.
+
+52
+00:04:38,051 --> 00:04:44,239
+Here it answered eighteen days under the twenty twenty four rules, and twenty days now, citing both files.
+
+53
+00:04:45,139 --> 00:04:48,251
+Step eight: a question the documents cannot answer.
+
+54
+00:04:48,551 --> 00:04:53,100
+There is no parental leave policy in these documents. So instead of inventing one,
+
+55
+00:04:53,100 --> 00:04:56,318
+the system replies that no relevant information was found.
+
+56
+00:04:56,618 --> 00:05:02,794
+Code enforces this, not just the prompt: an answer that cites no retrieved passage is never shown.
+
+57
+00:05:03,694 --> 00:05:05,889
+Step nine: the retrieval inspector.
+
+58
+00:05:06,189 --> 00:05:12,060
+For every question, it shows each search stage side by side: dense search by meaning,
+
+59
+00:05:12,060 --> 00:05:18,414
+B M 25 search by words, and the fused list that combines them, using reciprocal rank fusion.
+
+60
+00:05:18,714 --> 00:05:21,164
+Every row is a passage, with its score.
+
+61
+00:05:22,064 --> 00:05:30,145
+The header records what produced this answer: how long each step took, the embedding and chat models, the prompt version, the code version,
+
+62
+00:05:30,145 --> 00:05:37,586
+how much text the model read, how many tokens it read and wrote, and how many document versions this user was allowed to search.
+
+63
+00:05:38,486 --> 00:05:41,540
+With hybrid plus rerank, a fourth column appears.
+
+64
+00:05:41,840 --> 00:05:47,934
+A cross encoder re-reads the top thirty candidates. Here it gives the one relevant table row a clear lead,
+
+65
+00:05:47,934 --> 00:05:50,292
+and pushes everything else close to zero.
+
+66
+00:05:51,192 --> 00:05:54,651
+And for the refused question, the inspector shows why.
+
+67
+00:05:54,951 --> 00:05:59,943
+The closest passages were all about annual leave. They scored well enough to reach the model,
+
+68
+00:05:59,943 --> 00:06:03,485
+which read them, found nothing about parental leave, and declined.
+
+69
+00:06:04,385 --> 00:06:07,473
+Step ten: run the evaluation dataset.
+
+70
+00:06:07,773 --> 00:06:17,108
+The dataset has 101 labelled questions in seven categories, including 22 that the documents cannot answer, split into dev and test sets.
+
+71
+00:06:17,408 --> 00:06:23,120
+Labels name the source file and an evidence phrase, so they keep working after documents are uploaded again.
+
+72
+00:06:24,020 --> 00:06:30,916
+With the seven B model and hybrid search, the right passage was in the top eight for 100 percent of answerable questions.
+
+73
+00:06:31,216 --> 00:06:37,120
+The system made the right call, to answer or to refuse, on 99 percent of all questions,
+
+74
+00:06:37,120 --> 00:06:41,328
+and 97 percent of its citations pointed to a relevant passage.
+
+75
+00:06:41,628 --> 00:06:45,401
+The median answer took 21 seconds on the laptop's CPU.
+
+76
+00:06:46,301 --> 00:06:52,432
+Results are also broken down by question type, with the failed cases listed, so you know where to look.
+
+77
+00:06:53,332 --> 00:06:57,093
+And the case list shows every question with the model's actual answer.
+
+78
+00:06:57,393 --> 00:07:01,719
+The one wrong decision is listed too: asked for the travel policy's code,
+
+79
+00:07:01,719 --> 00:07:06,519
+which does not exist, the model gave the leave policy's code instead of refusing.
+
+80
+00:07:06,819 --> 00:07:09,284
+These scores are deterministic label checks,
+
+81
+00:07:09,284 --> 00:07:14,888
+not a second model grading the first. They catch regressions, and you can read every answer by hand.
+
+82
+00:07:15,788 --> 00:07:19,015
+To compare search methods, run several in one go.
+
+83
+00:07:19,315 --> 00:07:32,783
+On these 101 questions, ranking quality, measured as M R R, was 0.959 for dense search, 0.947 for hybrid, and 0.950 with the reranker.
+
+84
+00:07:33,083 --> 00:07:38,516
+The reranker costs about 3 seconds more per question on this laptop, which is why it stays optional.
+
+85
+00:07:39,416 --> 00:07:40,972
+Members and roles.
+
+86
+00:07:41,272 --> 00:07:46,903
+Admins manage members. Managers upload and change documents. Evaluators run evaluations
+
+87
+00:07:46,903 --> 00:07:52,081
+and inspect everyone's traces. Members ask questions, and see their own history.
+
+88
+00:07:52,981 --> 00:07:59,076
+A member sees the documents, but has no upload box, no delete actions, and no evaluation tab.
+
+89
+00:07:59,976 --> 00:08:06,988
+Someone outside the workspace gets, workspace not found, even with the exact link, so they cannot tell that it exists.
+
+90
+00:08:07,288 --> 00:08:13,860
+The same rule is applied inside every vector search, so their questions can never retrieve another workspace's text.
+
+91
+00:08:14,760 --> 00:08:17,662
+The project ships forty one automated tests.
+
+92
+00:08:17,962 --> 00:08:25,235
+They cover file validation, every extraction format, access control for every role, versioning and rollback,
+
+93
+00:08:25,235 --> 00:08:31,766
+prompt injection, restart recovery, and failures of the model, the vector store, or the database.
+
+94
+00:08:32,066 --> 00:08:39,416
+GitHub runs them on every push, on SQLite and on real PostgreSQL and Qdrant, together with the frontend build.
+
+95
+00:08:40,316 --> 00:08:42,696
+Here are the measured results in one place.
+
+96
+00:08:42,996 --> 00:08:48,851
+Remember that these are synthetic documents. They are good for catching regressions and comparing settings,
+
+97
+00:08:48,851 --> 00:08:53,886
+not proof of accuracy on your own files. For that, write a dataset about your own documents.
+
+98
+00:08:54,786 --> 00:08:55,761
+Known limits.
+
+99
+00:08:56,061 --> 00:09:05,221
+There is no O C R for scanned PDFs. Answer speed is bound by the laptop's CPU. And it is built for one machine, without login rate limiting.
+
+100
+00:09:05,521 --> 00:09:07,669
+All of this is written down in the README.
+
+101
+00:09:08,569 --> 00:09:09,742
+Thank you for watching.
+
+102
+00:09:10,042 --> 00:09:16,613
+The code, the full README with twenty one screenshots, the evaluation report and this video are all on GitHub.
+
+103
+00:09:16,913 --> 00:09:25,934
+One note on how this was made: the screens were recorded from a backup of the laptop's data. Every answer you saw was written by the Qwen seven B model on the laptop,
+
+104
+00:09:25,934 --> 00:09:29,847
+and the live upload in this recording used a stand in embedding service.
+

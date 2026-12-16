@@ -10,7 +10,7 @@ Everything is free and local: **₹0 / $0**, no cloud services, no API keys, no 
 
 ![An answer with its citation and the exact source passage](docs/screenshots/05-answer-with-evidence.png)
 
-**▶ [Watch the 9½-minute demo video](https://github.com/abirsarkar-wp/knowledgeos/releases/download/v1.0.0/KnowledgeOS-demo.mp4)**: every step of the project plan's demo, narrated, with captions ([captions file](https://github.com/abirsarkar-wp/knowledgeos/releases/download/v1.0.0/KnowledgeOS-demo.srt)). All answers in it were written by `qwen2.5:7b` on a 16 GB Windows laptop. How the project measures up to its plan, requirement by requirement: [`docs/spec-checklist.md`](docs/spec-checklist.md).
+**▶ [Watch the 9½-minute demo video](docs/demo/KnowledgeOS-demo.mp4)**: every step of the project plan's demo, narrated, with captions ([captions file](docs/demo/KnowledgeOS-demo.srt)). All answers in it were written by `qwen2.5:7b` on a 16 GB Windows laptop. How the project measures up to its plan, requirement by requirement: [`docs/spec-checklist.md`](docs/spec-checklist.md).
 
 ---
 
