@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     # answerable cases bottom out at 0.30, unanswerable go up to 0.52, so the model, not this gate, decides those
     min_score: float = 0.25
     retrieval_mode: str = "dense"  # dense | hybrid | hybrid_rerank
+    context_words: int = 3000  # most passage text sent to the model per question (~4,000 tokens; Ollama gets num_ctx 8192)
     candidate_k: int = 30  # per-path candidates before fusion / rerank
     rrf_k: int = 60
     rerank_model: str = ""  # e.g. BAAI/bge-reranker-base (needs requirements-rerank.txt)

@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from . import auth, evaluation, ingestion, rag, retrieval
 from .config import settings
@@ -61,7 +61,7 @@ async def request_id(request: Request, call_next):
 
 
 def _err(request: Request, status: int, code: str, message: str):
-    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message, "request_id": request.state.request_id}})
+    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message, "request_id": getattr(request.state, "request_id", None)}})
 
 
 @app.exception_handler(HTTPException)
@@ -74,6 +74,18 @@ async def http_error(request: Request, exc: HTTPException):
 async def validation_error(request: Request, exc: RequestValidationError):
     first = exc.errors()[0] if exc.errors() else {}
     return _err(request, 422, "INVALID_REQUEST", f"{'.'.join(map(str, first.get('loc', [])))}: {first.get('msg', 'invalid')}")
+
+
+@app.exception_handler(OperationalError)
+async def database_down(request: Request, exc: OperationalError):
+    log.error("database unavailable: %s", type(exc.orig).__name__ if exc.orig else exc)
+    return _err(request, 503, "DATABASE_UNAVAILABLE", "the database is not reachable; nothing was changed")
+
+
+@app.exception_handler(Exception)
+async def unexpected(request: Request, exc: Exception):
+    log.exception("unhandled error request_id=%s", getattr(request.state, "request_id", "-"))
+    return _err(request, 500, "INTERNAL_ERROR", "unexpected error; the request ID is in the server log")
 
 
 # ---------- auth ----------
@@ -346,9 +358,9 @@ def process_version(version_id: str) -> None:
             if doc.status != "archived" and (active is None or active.version_no <= v.version_no):
                 doc.active_version_id, doc.status = v.id, "ready"
             db.commit()
-            log.info("ingested document=%s version=%s parser=%s sha256=%s pages=%d chunks=%d dim=%d model=%s ms=%d",
+            log.info("ingested document=%s version=%s parser=%s sha256=%s pages=%d chunks=%d embed_batches=%d dim=%d model=%s ms=%d",
                      doc.id, v.id, Path(v.storage_path).suffix, v.sha256[:12], len({b.page for b in blocks if b.page}),
-                     len(chunks), len(vectors[0]), settings.embedding_model, (time.perf_counter() - t0) * 1000)
+                     len(chunks), -(-len(chunks) // 32), len(vectors[0]), settings.embedding_model, (time.perf_counter() - t0) * 1000)
         except Exception as e:
             db.rollback()
             v.status, v.error = "failed", f"{stage}: {e if isinstance(e, ingestion.IngestError) else type(e).__name__}"
@@ -552,7 +564,7 @@ def inspect(request_id: str, user: str = Depends(current_user)):
 
         return {"request_id": run.id, "question": run.question, "retrieval_query": run.retrieval_query, "mode": run.mode, "top_k": run.top_k,
                 "status": run.status, "flags": run.flags, "timing_ms": run.timing_ms, "created_at": run.created_at,
-                "meta": run.trace.get("meta", {}), "stages": {s: rows(s) for s in stages}}
+                "meta": run.trace.get("meta", {}), "stage_ms": run.trace.get("ms", {}), "stages": {s: rows(s) for s in stages}}
 
 
 @app.get("/api/v1/workspaces/{ws_id}/retrieval")

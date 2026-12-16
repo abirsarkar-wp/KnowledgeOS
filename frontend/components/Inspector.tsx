@@ -4,9 +4,10 @@ import { api } from "@/lib/api";
 
 type Row = { rank: number; chunk_id: string; score: number; filename: string | null; page_number: number | null; snippet: string | null };
 type Meta = { code_version?: string; embedding_model?: string; vector_dim?: number; chat_model?: string | null; prompt_version?: string | null;
-  rerank_model?: string | null; acl?: { active_versions: number } };
+  rerank_model?: string | null; acl?: { active_versions: number }; context?: { passages: number; words: number };
+  tokens?: { prompt_tokens: number | null; answer_tokens: number | null } | null };
 type Trace = { request_id: string; question: string; retrieval_query: string; mode: string; top_k: number; status: string; flags: string[]; meta: Meta;
-  timing_ms: Record<string, number>; stages: Record<string, Row[]> };
+  timing_ms: Record<string, number>; stage_ms?: Record<string, number>; stages: Record<string, Row[]> };
 const STAGES: [string, string][] = [["dense", "Dense (vector)"], ["sparse", "Sparse (BM25)"], ["fused", "Fused (RRF)"], ["reranked", "Reranked"]];
 
 export default function Inspector({ wsId, selected, onSelect }: { wsId: string; selected: string | null; onSelect: (id: string) => void }) {
@@ -46,6 +47,13 @@ export default function Inspector({ wsId, selected, onSelect }: { wsId: string; 
                 {trace.meta.chat_model && <> · chat <code>{trace.meta.chat_model}</code> · prompt <code>{trace.meta.prompt_version}</code></>}
                 {trace.meta.rerank_model && <> · rerank <code>{trace.meta.rerank_model}</code></>}
                 {" "}· searched {trace.meta.acl?.active_versions} document versions you can access · code <code>{trace.meta.code_version}</code>
+              </div>
+            )}
+            {(trace.stage_ms && Object.keys(trace.stage_ms).length > 0 || trace.meta?.context) && (
+              <div className="muted">
+                {trace.stage_ms && Object.entries(trace.stage_ms).map(([k, v]) => `${k} ${v} ms`).join(" · ")}
+                {trace.meta?.context && <> · model saw {trace.meta.context.passages} passages ({trace.meta.context.words} words)</>}
+                {trace.meta?.tokens?.prompt_tokens != null && <> · {trace.meta.tokens.prompt_tokens} prompt tokens, {trace.meta.tokens.answer_tokens} answer tokens</>}
               </div>
             )}
           </div>

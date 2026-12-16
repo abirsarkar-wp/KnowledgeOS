@@ -1,9 +1,14 @@
 """Model adapters. Swap this file to change providers; nothing else talks to Ollama."""
 import json
+import logging
+import random
+import time
 
 import httpx
 
 from .config import settings
+
+log = logging.getLogger("kos.providers")
 
 
 class OllamaProvider:
@@ -20,6 +25,8 @@ class OllamaProvider:
                 # a read timeout means Ollama is still working on it; retrying would only double the wait
                 if isinstance(e, httpx.ReadTimeout) or attempt == 2:
                     raise
+                log.warning("ollama %s failed (%s); retry %d of 2", path, type(e).__name__, attempt + 1)
+                time.sleep(0.5 * 2 ** attempt + random.uniform(0, 0.25))  # bounded exponential backoff with jitter
 
     def embed(self, texts: list[str], batch: int = 32) -> list[list[float]]:
         out = []
@@ -30,10 +37,13 @@ class OllamaProvider:
     def chat_json(self, system: str, user: str) -> dict:
         r = self._post("/api/chat", {
             "model": settings.chat_model, "stream": False, "format": "json",
-            "options": {"temperature": 0},
+            "options": {"temperature": 0, "num_ctx": 8192},  # Ollama's default window can silently cut a long prompt
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         })
-        return json.loads(r["message"]["content"])
+        out = json.loads(r["message"]["content"])
+        if isinstance(out, dict):
+            out["_usage"] = {"prompt_tokens": r.get("prompt_eval_count"), "answer_tokens": r.get("eval_count")}
+        return out
 
 
 _provider = None

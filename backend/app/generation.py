@@ -26,20 +26,36 @@ def build_prompt(question: str, hits) -> str:
     return f"SOURCES\n{ev}\n\nQUESTION\n{question}"
 
 
+def assemble(hits, max_words: int) -> list:
+    """Spec 6.6: drop passages with identical text, and stop adding passages past the word budget (the first always fits).
+    shortcut: no near-duplicate or per-document diversity pass; add one if a single file starts crowding out the others."""
+    out, seen, words = [], set(), 0
+    for h in hits:
+        n = len(h.payload["text"].split())
+        if h.payload.get("content_hash") in seen or (out and words + n > max_words):
+            continue
+        seen.add(h.payload.get("content_hash"))
+        out.append(h)
+        words += n
+    return out
+
+
 def answer(question: str, hits, chat_json, best_dense: float, min_score: float) -> dict:
     """Returns {status, answer, citations, flags}. Citation validation is code, not prompt.
     Gate uses the best dense cosine because RRF/rerank scores are on different scales."""
     if not hits or best_dense < min_score:
         return {"status": "abstained", "answer": NO_EVIDENCE, "citations": [], "flags": []}
 
+    usage = None
     try:
         out = chat_json(SYSTEM, build_prompt(question, hits))
+        usage = out.pop("_usage", None) if isinstance(out, dict) else None
         text = str(out.get("answer", "")).strip()
         sources = out.get("sources") or []
         sources = sources if isinstance(sources, list) else [sources]  # small models sometimes send 1 instead of [1]
         cited = [str(c).strip("[] ") for c in sources if isinstance(c, (str, int))]
     except (ValueError, KeyError, TypeError, AttributeError):  # unreadable reply; connection errors go up to the caller
-        return {"status": "error", "answer": "The model returned an invalid response.", "citations": [], "flags": ["malformed_llm_output"]}
+        return {"status": "error", "answer": "The model returned an invalid response.", "citations": [], "flags": ["malformed_llm_output"], "usage": usage}
 
     # the model cites source numbers; map them back to chunk ids, dropping any number we never showed it
     by_label = {str(i): h.payload["chunk_id"] for i, h in enumerate(hits, 1)}
@@ -48,11 +64,11 @@ def answer(question: str, hits, chat_json, best_dense: float, min_score: float) 
     flags = ["invalid_citation_removed"] if len(set(c for c in cited if c in by_label)) < len(set(cited)) else []
 
     if not text or not valid:  # never show an answer that no retrieved passage supports
-        return {"status": "abstained", "answer": NO_EVIDENCE, "citations": [], "flags": flags + (["no_valid_citation"] if text else [])}
+        return {"status": "abstained", "answer": NO_EVIDENCE, "citations": [], "flags": flags + (["no_valid_citation"] if text else []), "usage": usage}
 
     citations = [{
         "chunk_id": c, "document_id": by_id[c].payload["document_id"], "filename": by_id[c].payload["filename"],
         "page_number": by_id[c].payload.get("page_number"), "section": " > ".join(by_id[c].payload.get("section_path", [])),
         "score": round(by_id[c].score, 4),
     } for c in valid]
-    return {"status": "answered", "answer": text, "citations": citations, "flags": flags}
+    return {"status": "answered", "answer": text, "citations": citations, "flags": flags, "usage": usage}

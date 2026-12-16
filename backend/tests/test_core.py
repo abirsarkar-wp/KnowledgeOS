@@ -323,7 +323,7 @@ def test_seed_and_demo_dataset(api, monkeypatch, capsys):
 
     r = api.post("/api/v1/evaluations/runs", json={"workspace_id": ws, "dataset": "demo.jsonl", "modes": ["hybrid"], "generate": False}, headers=h)
     run = api.get(f"/api/v1/evaluations/runs/{r.json()['id']}", headers=h).json()
-    assert run["status"] == "done" and len(run["items"]) == 32
+    assert run["status"] == "done" and len(run["items"]) == sum(1 for line in (root / "evaluation/datasets/demo.jsonl").open() if line.strip())
     assert not [i["case_id"] for i in run["items"] if "label_error" in i["metrics"] or "error" in i["metrics"]]
     assert run["summary"]["hybrid"]["hit"] > 0.5
     # a document you archive stays archived when start.bat seeds again (regression: it used to come back)
@@ -397,9 +397,10 @@ def test_document_cannot_close_its_evidence_tag(api):
     assert "<EVIDENCE>" not in evidence
 
 
-def test_ollama_retries_only_when_request_never_ran():
+def test_ollama_retries_only_when_request_never_ran(monkeypatch):
     import httpx
-    calls = []
+    calls, waits = [], []
+    monkeypatch.setattr(providers.time, "sleep", waits.append)
 
     def flaky(exc):
         def handler(request):
@@ -414,6 +415,7 @@ def test_ollama_retries_only_when_request_never_ran():
         with pytest.raises(exc):
             p.embed(["x"])
         assert len(calls) == expected, exc
+    assert len(waits) == 2 and 0.5 <= waits[0] < waits[1] <= 1.25  # backoff grows, with bounded jitter
 
 
 def test_one_live_document_per_filename(api):
@@ -612,3 +614,39 @@ def test_lists_show_more_than_100_documents_and_long_names_keep_their_type(api):
     assert r.status_code == 202
     d = api.get(f"/api/v1/documents/{r.json()['document_id']}", headers=H(api, "alice")).json()
     assert d["filename"].endswith(".pdf") and len(d["filename"]) == 255
+
+
+
+def test_context_assembly_drops_duplicates_and_keeps_to_the_budget():
+    hit = lambda cid, text, h: retrieval.Hit({"chunk_id": cid, "text": text, "content_hash": h}, 1.0)
+    hits = [hit("a", "one two three", "x"), hit("b", "one two three", "x"), hit("c", "w " * 10, "y"), hit("d", "four five", "z")]
+    assert [h.payload["chunk_id"] for h in generation.assemble(hits, 6)] == ["a", "d"]  # b duplicate, c over budget
+    assert [h.payload["chunk_id"] for h in generation.assemble(hits[2:3], 1)] == ["c"]  # the best passage always fits
+
+
+def test_trace_records_stage_timings_context_and_tokens(api, monkeypatch):
+    ws = new_ws(api, "alice")
+    upload(api, "alice", ws, "t.md", b"# Leave\nEmployees receive 20 days of annual leave.")
+    reply = {"answer": "20 days.", "sources": [1], "_usage": {"prompt_tokens": 321, "answer_tokens": 9}}
+    monkeypatch.setattr(fake, "chat_json", lambda s, u: dict(reply), raising=False)
+    r = ask(api, "alice", ws, "annual leave days", mode="hybrid").json()
+    t = api.get(f"/api/v1/retrieval/{r['request_id']}", headers=H(api, "alice")).json()
+    assert set(t["stage_ms"]) == {"dense", "sparse", "fusion"}
+    assert t["meta"]["context"]["passages"] >= 1 and t["meta"]["tokens"] == {"prompt_tokens": 321, "answer_tokens": 9}
+
+
+def test_ollama_reports_token_counts():
+    import httpx
+    body = {"message": {"content": '{"answer": "x", "sources": [1]}'}, "prompt_eval_count": 400, "eval_count": 12}
+    p = providers.OllamaProvider()
+    p.http = httpx.Client(base_url="http://ollama", transport=httpx.MockTransport(lambda req: httpx.Response(200, json=body)))
+    assert p.chat_json("s", "u")["_usage"] == {"prompt_tokens": 400, "answer_tokens": 12}
+
+
+def test_database_down_is_a_controlled_503(api, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    def down(*a, **k):
+        raise OperationalError("SELECT 1", {}, ConnectionRefusedError("refused"))
+    monkeypatch.setattr(main.SessionLocal, "begin", down)
+    r = api.post("/api/v1/workspaces", json={"name": "x"}, headers=H(api, "alice"))
+    assert r.status_code == 503 and r.json()["error"]["code"] == "DATABASE_UNAVAILABLE"

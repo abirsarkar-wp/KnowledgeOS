@@ -65,11 +65,14 @@ def run(db, workspace_id: str, question: str, retrieval_query: str, mode: str, t
     }
     if generate:
         try:
-            result = generation.answer(question, hits, get_provider().chat_json, best_dense, settings.min_score)
+            context = generation.assemble(hits, settings.context_words)
+            trace["meta"]["context"] = {"passages": len(context), "words": sum(len(h.payload["text"].split()) for h in context)}
+            result = generation.answer(question, context, get_provider().chat_json, best_dense, settings.min_score)
         except httpx.HTTPError as e:  # chat model missing, out of memory, or Ollama down
             raise PipelineError(_why(e)) from e
     else:
         result = {"status": "skipped", "answer": "", "citations": [], "flags": []}
+    trace["meta"]["tokens"] = result.pop("usage", None)  # prompt/answer token counts when the provider reports them
     t3 = time.perf_counter()
     return {
         **result, "hits": hits, "trace": trace, "best_dense": best_dense,

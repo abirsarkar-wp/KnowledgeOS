@@ -1,4 +1,5 @@
 import re
+import time
 import threading
 import zlib
 from collections import Counter
@@ -123,13 +124,23 @@ def search(qvec: list[float], qtext: str, workspace_id: str, version_ids: list[s
         return [], {"dense": [], "sparse": [], "fused": [], "reranked": []}
     flt = _acl(workspace_id, version_ids)
     pool = max(top_k, settings.candidate_k)
+    t = time.perf_counter()
+    ms = {}  # spec 12.3: each stage timed on its own
+
+    def lap(stage):
+        nonlocal t
+        ms[stage] = round((time.perf_counter() - t) * 1000, 1)
+        t = time.perf_counter()
+
     dense = _search(qvec, DENSE, flt, top_k if mode == "dense" else pool)
+    lap("dense")
     hits = {p.payload["chunk_id"]: Hit(p.payload, p.score) for p in dense}
-    trace = {"dense": [[p.payload["chunk_id"], round(p.score, 4)] for p in dense], "sparse": [], "fused": [], "reranked": []}
+    trace = {"dense": [[p.payload["chunk_id"], round(p.score, 4)] for p in dense], "sparse": [], "fused": [], "reranked": [], "ms": ms}
     if mode == "dense":
         return list(hits.values())[:top_k], trace
 
     sparse = _search(bm25_query(qtext), SPARSE, flt, pool)
+    lap("sparse")
     for p in sparse:
         hits.setdefault(p.payload["chunk_id"], Hit(p.payload, 0.0))
     trace["sparse"] = [[p.payload["chunk_id"], round(p.score, 4)] for p in sparse]
@@ -139,6 +150,7 @@ def search(qvec: list[float], qtext: str, workspace_id: str, version_ids: list[s
     for cid in order:
         hits[cid].score = fused[cid]
     trace["fused"] = [[cid, round(fused[cid], 5)] for cid in order]
+    lap("fusion")
     if mode == "hybrid":
         return [hits[c] for c in order[:top_k]], trace
 
@@ -148,4 +160,5 @@ def search(qvec: list[float], qtext: str, workspace_id: str, version_ids: list[s
         h.score = float(s)
     cands.sort(key=lambda h: h.score, reverse=True)
     trace["reranked"] = [[h.payload["chunk_id"], round(h.score, 4)] for h in cands]
+    lap("rerank")
     return cands[:top_k], trace
