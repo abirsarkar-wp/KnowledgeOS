@@ -256,7 +256,8 @@ async def upload(ws_id: str, file: UploadFile, bg: BackgroundTasks, user: str = 
     with SessionLocal() as db:
         require_role(db, ws_id, user, WRITE_ROLES)  # check before reading the body
     data = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
-    name = Path(file.filename or "upload").name[:255]
+    p = Path(Path(file.filename or "upload").name)
+    name = p.stem[: 255 - len(p.suffix)] + p.suffix  # cut the name, never the extension
     try:
         ext = ingestion.validate(name, data, settings.max_upload_mb)
     except ingestion.IngestError as e:
@@ -358,7 +359,8 @@ def process_version(version_id: str) -> None:
 
 
 @app.get("/api/v1/workspaces/{ws_id}/documents")
-def list_documents(ws_id: str, user: str = Depends(current_user), limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0)):
+# shortcut: the screens fetch one page, so defaults are the max; add paging to the UI past 500 documents / 200 conversations
+def list_documents(ws_id: str, user: str = Depends(current_user), limit: int = Query(500, ge=1, le=500), offset: int = Query(0, ge=0)):
     with SessionLocal() as db:
         require_role(db, ws_id, user)
         newest = (select(DocumentVersion.document_id, func.max(DocumentVersion.version_no).label("n"))
@@ -489,7 +491,7 @@ def query(ws_id: str, body: QueryIn, request: Request, user: str = Depends(curre
 
 
 @app.get("/api/v1/workspaces/{ws_id}/conversations")
-def list_conversations(ws_id: str, user: str = Depends(current_user), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+def list_conversations(ws_id: str, user: str = Depends(current_user), limit: int = Query(200, ge=1, le=200), offset: int = Query(0, ge=0)):
     with SessionLocal() as db:
         require_role(db, ws_id, user)
         rows = db.scalars(select(Conversation).where(Conversation.workspace_id == ws_id, Conversation.user_id == user)

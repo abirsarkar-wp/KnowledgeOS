@@ -600,3 +600,15 @@ def test_ollama_reason_reaches_the_user_and_the_log(api, monkeypatch, caplog):
     assert r.status_code == 503 and "more system memory" in r.json()["error"]["message"]
     assert any("more system memory" in m for m in caplog.messages)
     assert main.rag._why(httpx.ReadTimeout("slow")) == "Ollama took too long to answer"
+
+
+def test_lists_show_more_than_100_documents_and_long_names_keep_their_type(api):
+    ws = new_ws(api, "alice")
+    for i in range(101):
+        upload(api, "alice", ws, f"doc-{i:03}.txt", f"Policy number {i}.".encode())
+    names = {d["filename"] for d in api.get(f"/api/v1/workspaces/{ws}/documents", headers=H(api, "alice")).json()}
+    assert len(names) == 101 and "doc-100.txt" in names
+    r = upload(api, "alice", ws, "a" * 300 + ".pdf", (Path(__file__).parents[2] / "data/travel-policy.pdf").read_bytes())
+    assert r.status_code == 202
+    d = api.get(f"/api/v1/documents/{r.json()['document_id']}", headers=H(api, "alice")).json()
+    assert d["filename"].endswith(".pdf") and len(d["filename"]) == 255
