@@ -268,8 +268,10 @@ async def upload(ws_id: str, file: UploadFile, bg: BackgroundTasks, user: str = 
     try:
         with SessionLocal.begin() as db:
             dup = db.execute(select(Document, DocumentVersion).join(DocumentVersion, DocumentVersion.document_id == Document.id)
-                             .where(Document.workspace_id == ws_id, Document.status != "archived", DocumentVersion.sha256 == digest)).first()
-            if dup:  # idempotent: same bytes -> same version
+                             .where(Document.workspace_id == ws_id, Document.status != "archived", DocumentVersion.sha256 == digest)
+                             .order_by(DocumentVersion.version_no.desc())).first()
+            newest = dup and db.scalar(select(func.max(DocumentVersion.version_no)).where(DocumentVersion.document_id == dup[0].id))
+            if dup and dup[1].version_no == newest:  # idempotent: same bytes as the newest version -> that version
                 d, v = dup
                 if v.status == "failed":  # same bytes again = "try again"
                     v.status, v.error = "uploaded", None
@@ -402,10 +404,12 @@ def download(doc_id: str, user: str = Depends(current_user)):
 @app.post("/api/v1/documents/{doc_id}/reindex", status_code=202)
 def reindex(doc_id: str, bg: BackgroundTasks, user: str = Depends(current_user)):
     """Re-runs the latest version with the current chunking/embedding settings."""
-    with SessionLocal() as db:
+    with SessionLocal.begin() as db:
         doc = doc_for(db, doc_id, user, WRITE_ROLES)
         v = db.scalar(select(DocumentVersion).where(DocumentVersion.document_id == doc.id).order_by(DocumentVersion.version_no.desc()).limit(1))
-        if v.status not in ("ready", "failed"):
+        claimed = db.execute(update(DocumentVersion).where(DocumentVersion.id == v.id, DocumentVersion.status.in_(("ready", "failed")))
+                             .values(status="uploaded")).rowcount  # atomic: a second click finds it already claimed
+        if not claimed:
             raise HTTPException(409, "DOCUMENT_BUSY: this document is still processing")
     bg.add_task(process_version, v.id)
     return {"document_id": doc_id, "version_id": v.id, "status": "queued"}
@@ -470,7 +474,7 @@ def query(ws_id: str, body: QueryIn, request: Request, user: str = Depends(curre
             raise HTTPException(400, f"INVALID_REQUEST: {e}")
         except rag.PipelineError as e:
             log.warning("retrieval failed: %s", e)
-            raise HTTPException(503, "RETRIEVAL_UNAVAILABLE: embedding model or vector store is unavailable")
+            raise HTTPException(503, "RETRIEVAL_UNAVAILABLE: a local model or the vector store is unavailable; is Ollama running?")
 
         db.add(Message(conversation_id=conv.id, role="user", content=body.question, request_id=rid))
         msg = Message(conversation_id=conv.id, role="assistant", content=out["answer"], request_id=rid, status=out["status"], citations=out["citations"])

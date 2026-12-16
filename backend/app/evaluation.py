@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from . import rag
 from .config import settings
@@ -111,7 +111,7 @@ def evaluate_case(db, workspace_id: str, case: dict, mode: str, top_k: int, gene
     abstained = out["status"] == "abstained"
     m["gate_abstention_correct"] = float((out["best_dense"] < settings.min_score) == (not case["answerable"]))
     if generate:
-        m["abstention_correct"] = float(abstained == (not case["answerable"]))
+        m["abstention_correct"] = float(out["status"] != "error" and abstained == (not case["answerable"]))  # an error is never a right call
 
     if case["answerable"]:
         relevant = {cid for cid, fn, text in corpus if is_relevant(case, fn, text)}
@@ -128,6 +128,16 @@ def evaluate_case(db, workspace_id: str, case: dict, mode: str, top_k: int, gene
 
 
 def execute(run_id: str, cases: list[dict]) -> None:
+    try:
+        _execute(run_id, cases)
+    except Exception as e:  # e.g. database lost mid-run; otherwise the UI polls a 'running' run forever
+        log.exception("eval run %s failed", run_id)
+        with SessionLocal.begin() as db:
+            db.execute(update(EvaluationRun).where(EvaluationRun.id == run_id).values(
+                status="failed", error=f"{type(e).__name__}: {e}"[:300], finished_at=datetime.now(timezone.utc)))
+
+
+def _execute(run_id: str, cases: list[dict]) -> None:
     with SessionLocal() as db:
         run = db.get(EvaluationRun, run_id)
         cfg = run.config_json

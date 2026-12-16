@@ -38,7 +38,7 @@ def answer(question: str, hits, chat_json, best_dense: float, min_score: float) 
         sources = out.get("sources") or []
         sources = sources if isinstance(sources, list) else [sources]  # small models sometimes send 1 instead of [1]
         cited = [str(c).strip("[] ") for c in sources if isinstance(c, (str, int))]
-    except Exception:
+    except (ValueError, KeyError, TypeError, AttributeError):  # unreadable reply; connection errors go up to the caller
         return {"status": "error", "answer": "The model returned an invalid response.", "citations": [], "flags": ["malformed_llm_output"]}
 
     # the model cites source numbers; map them back to chunk ids, dropping any number we never showed it

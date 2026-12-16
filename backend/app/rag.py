@@ -3,6 +3,7 @@ import hashlib
 import time
 from pathlib import Path
 
+import httpx
 from sqlalchemy import select
 
 from . import generation, retrieval
@@ -49,7 +50,10 @@ def run(db, workspace_id: str, question: str, retrieval_query: str, mode: str, t
         "acl": {"workspace_id": workspace_id, "active_versions": len(versions)}, "query_chars": len(retrieval_query),
     }
     if generate:
-        result = generation.answer(question, hits, get_provider().chat_json, best_dense, settings.min_score)
+        try:
+            result = generation.answer(question, hits, get_provider().chat_json, best_dense, settings.min_score)
+        except httpx.HTTPError as e:  # chat model missing or Ollama down
+            raise PipelineError(type(e).__name__) from e
     else:
         result = {"status": "skipped", "answer": "", "citations": [], "flags": []}
     t3 = time.perf_counter()

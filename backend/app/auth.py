@@ -45,7 +45,7 @@ def read_token(token: str) -> str | None:
     try:
         body, sig = token.split(".")
         want = _b64(hmac.new(_key(), body.encode(), hashlib.sha256).digest())
-        if not hmac.compare_digest(sig, want):
+        if not hmac.compare_digest(sig.encode(), want.encode()):  # str version raises on non-ASCII
             return None
         data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
         return data["sub"] if data["exp"] > time.time() else None

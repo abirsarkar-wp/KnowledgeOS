@@ -141,7 +141,7 @@ def test_generation_abstains_and_strips_fake_citations():
     uncited = generation.answer("q", [hit], lambda s, u: {"answer": "Parental leave is 12 weeks.", "sources": [99]}, 0.9, 0.3)
     assert uncited["status"] == "abstained" and uncited["answer"] == generation.NO_EVIDENCE  # unsupported text is never shown
     assert "no_valid_citation" in uncited["flags"]
-    assert generation.answer("q", [hit], lambda s, u: 1 / 0, 0.9, 0.3)["status"] == "error"
+    assert generation.answer("q", [hit], lambda s, u: json.loads("{not json"), 0.9, 0.3)["status"] == "error"
     for sources in (1, "1", [1], ["[1]"]):  # small models vary the format; all mean "source 1"
         r = generation.answer("q", [hit], lambda s, u, x=sources: {"answer": "ok", "sources": x}, 0.9, 0.3)
         assert r["status"] == "answered" and r["citations"][0]["chunk_id"] == "c1", sources
@@ -531,3 +531,58 @@ def test_pdf_page_number_reaches_the_citation(api):
         del fake.chat_json  # back to the class method
     assert c["page_number"] == 2
     assert api.get(f"/api/v1/chunks/{c['chunk_id']}", headers=H(api, "alice")).json()["page_number"] == 2
+
+
+def test_reupload_of_an_older_file_rolls_back(api):
+    ws = new_ws(api, "alice")
+    a, b = b"Annual leave is 20 days per year.", b"Annual leave is 25 days per year."
+    d = upload(api, "alice", ws, "roll.txt", a).json()["document_id"]
+    upload(api, "alice", ws, "roll.txt", b)
+    again = upload(api, "alice", ws, "roll.txt", b).json()
+    assert again["duplicate"] and again["version_no"] == 2  # same bytes as the newest version: nothing new
+    r = upload(api, "alice", ws, "roll.txt", a).json()
+    assert not r["duplicate"] and r["version_no"] == 3
+    doc = api.get(f"/api/v1/documents/{d}", headers=H(api, "alice")).json()
+    assert doc["active_version_id"] == r["version_id"]
+    assert api.get(f"/api/v1/documents/{d}/chunks", headers=H(api, "alice")).json()[0]["text"] == a.decode()
+
+
+def test_chat_model_down_is_503_and_eval_never_scores_it_correct(api, monkeypatch):
+    import httpx
+    ws = new_ws(api, "alice")
+    upload(api, "alice", ws, "leave.txt", b"Full-time employees receive 20 days of paid annual leave.")
+    monkeypatch.setattr(fake, "chat_json", lambda s, u: (_ for _ in ()).throw(httpx.ConnectError("refused")), raising=False)
+    q = ask(api, "alice", ws, "How many days of paid annual leave do employees receive?", mode="hybrid")
+    assert q.status_code == 503 and "Ollama" in q.json()["error"]["message"]
+    monkeypatch.setattr(fake, "chat_json", lambda s, u: "not json", raising=False)  # unreadable reply
+    case = {"case_id": "x", "question": "paid annual leave days", "answerable": True, "category": "direct",
+            "expected_source": "leave.txt", "evidence": "20 days"}
+    with main.SessionLocal() as db:
+        item = evaluation.evaluate_case(db, ws, case, "hybrid", 8, True, [])
+    assert item["output"]["status"] == "error" and item["metrics"]["abstention_correct"] == 0.0
+
+
+def test_second_reindex_click_is_refused(api, monkeypatch):
+    ws = new_ws(api, "alice")
+    d = upload(api, "alice", ws, "r.txt", b"Badges are collected at reception.").json()["document_id"]
+    monkeypatch.setattr(main, "process_version", lambda vid: None)  # job queued but not started yet
+    url, h = f"/api/v1/documents/{d}/reindex", H(api, "alice")
+    assert api.post(url, headers=h).status_code == 202
+    assert api.post(url, headers=h).status_code == 409
+    assert api.delete(f"/api/v1/documents/{d}?hard=true", headers=h).status_code == 409  # queued job blocks a hard delete too
+
+
+def test_non_ascii_token_is_401(api):
+    assert auth.read_token("x.é") is None
+    r = api.get("/api/v1/auth/me", headers={"Authorization": b"Bearer x.\xe9"})
+    assert r.status_code == 401
+
+
+def test_eval_run_failing_outside_a_case_is_marked_failed(api, monkeypatch):
+    ws = new_ws(api, "alice")
+    (Path(tmp) / "eval/datasets/one.jsonl").write_text(json.dumps(
+        {"case_id": "u1", "question": "quantum propulsion", "answerable": False, "category": "unanswerable"}))
+    monkeypatch.setattr(evaluation, "summarize", lambda items: 1 / 0)
+    r = api.post("/api/v1/evaluations/runs", json={"workspace_id": ws, "dataset": "one.jsonl", "modes": ["dense"]}, headers=H(api, "alice"))
+    run = api.get(f"/api/v1/evaluations/runs/{r.json()['id']}", headers=H(api, "alice")).json()
+    assert run["status"] == "failed" and "ZeroDivisionError" in run["error"] and run["finished_at"]

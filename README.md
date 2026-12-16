@@ -24,7 +24,7 @@ flowchart TD
 | **Documents: status, versions, chunks** | **Evaluation dashboard: metrics by category** |
 | ![Documents](docs/screenshots/documents.png) | ![Evaluation](docs/screenshots/evaluation.png) |
 
-These screenshots were taken from a real run on a 16 GB Windows laptop (qwen2.5:7b, embeddinggemma).
+These screenshots were rendered from a backup of a real run on a 16 GB Windows laptop (qwen2.5:7b, embeddinggemma).
 
 ## Zero-cost stack
 

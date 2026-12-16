@@ -24,7 +24,11 @@ export default function Chat({ wsId, onInspect }: { wsId: string; onInspect: (ri
   const open = async (id: string | null) => {
     setConvId(id);
     setPassage(null);
-    setMsgs(id ? (await api(`/api/v1/conversations/${id}`)).messages : []);
+    try {
+      setMsgs(id ? (await api(`/api/v1/conversations/${id}`)).messages : []);
+    } catch (e: any) {
+      setErr(`Could not open that conversation: ${e.message}`);
+    }
   };
 
   const send = async (e: React.FormEvent) => {
